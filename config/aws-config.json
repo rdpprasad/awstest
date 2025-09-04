@@ -1,0 +1,16 @@
+{
+  "region": "ap-southeast-2",
+  "clusterName": "prototype-cluster",
+  "serviceName": "prototype-service",
+  "containerPort": 3000,
+  "cpu": "256",
+  "memory": "512",
+  "desiredCount": 1,
+  "maxCount": 2,
+  "minCount": 1,
+  "useSpotInstances": true,
+  "tags": {
+    "Environment": "prototype",
+    "Project": "container-prototype"
+  }
+}

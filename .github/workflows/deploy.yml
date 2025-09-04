@@ -1,0 +1,86 @@
+name: Deploy Container Prototype
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+env:
+  AWS_REGION: ap-southeast-2
+  ECR_REPOSITORY: prototype-app
+  ECS_CLUSTER: prototype-cluster
+  ECS_SERVICE: prototype-service
+  ECS_TASK_DEFINITION: prototype-task
+  CONTAINER_NAME: prototype-app
+
+jobs:
+  deploy:
+    name: Deploy to ECS
+    runs-on: ubuntu-latest
+    
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v3
+
+    - name: Load AWS configuration
+      id: aws-config
+      run: |
+        config=$(cat config/aws-config.json)
+        echo "region=$(echo $config | jq -r .region)" >> $GITHUB_OUTPUT
+        echo "cluster=$(echo $config | jq -r .clusterName)" >> $GITHUB_OUTPUT
+        echo "service=$(echo $config | jq -r .serviceName)" >> $GITHUB_OUTPUT
+
+    - name: Configure AWS credentials
+      uses: aws-actions/configure-aws-credentials@v2
+      with:
+        aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+        aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        aws-region: ${{ steps.aws-config.outputs.region }}
+
+    - name: Login to Amazon ECR
+      id: login-ecr
+      uses: aws-actions/amazon-ecr-login@v1
+
+    - name: Build, tag, and push image to Amazon ECR
+      id: build-image
+      env:
+        ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+        IMAGE_TAG: ${{ github.sha }}
+      run: |
+        docker build -t $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG -t $ECR_REGISTRY/$ECR_REPOSITORY:latest .
+        docker push $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
+        docker push $ECR_REGISTRY/$ECR_REPOSITORY:latest
+        echo "image=$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" >> $GITHUB_OUTPUT
+
+    - name: Download task definition
+      run: |
+        aws ecs describe-task-definition \
+          --task-definition $ECS_TASK_DEFINITION \
+          --query taskDefinition > task-definition.json
+
+    - name: Update ECS task definition
+      id: task-def
+      uses: aws-actions/amazon-ecs-render-task-definition@v1
+      with:
+        task-definition: task-definition.json
+        container-name: ${{ env.CONTAINER_NAME }}
+        image: ${{ steps.build-image.outputs.image }}
+
+    - name: Deploy to ECS service
+      uses: aws-actions/amazon-ecs-deploy-task-definition@v1
+      with:
+        task-definition: ${{ steps.task-def.outputs.task-definition }}
+        service: ${{ steps.aws-config.outputs.service }}
+        cluster: ${{ steps.aws-config.outputs.cluster }}
+        wait-for-service-stability: true
+
+    - name: Post-deployment status
+      run: |
+        echo "Deployment completed successfully"
+        echo "Service URL will be available in CloudFormation outputs"
+        aws ecs describe-services \
+          --cluster ${{ steps.aws-config.outputs.cluster }} \
+          --services ${{ steps.aws-config.outputs.service }} \
+          --query 'services[0].status'
